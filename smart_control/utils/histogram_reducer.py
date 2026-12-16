@@ -339,7 +339,7 @@ class HistogramReducer(BaseReducer):
 
       df = pd.DataFrame(updates, index=indexes)
 
-      # Add in "passthough" features that are not histogrammed.
+      # Add in "passthrough" features that are not histogrammed.
       if self._passthrough_sequence is not None:
         # Prefer the columns in the reduced sequence over the
         # passthrough values.
