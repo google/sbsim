@@ -83,7 +83,7 @@ def normalize_dow(dow: int) -> float:
 
 
 def normalize_hod(hod: int) -> float:
-  """Returns a normlized hour of day, mapping  [0,23] to [-1., 1.]."""
+  """Returns a normalized hour of day, mapping  [0,23] to [-1., 1.]."""
   if hod < 0 or hod > 23:
     raise ValueError(
         f'Hour of day (hod) must be within the range [0, 23] (got {hod}).'

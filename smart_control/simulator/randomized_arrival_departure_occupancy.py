@@ -95,7 +95,7 @@ class ZoneOccupant:
 
     # The window is the number of Bernoulli trials (i.e. tests for arrival).
     window = pd.Timedelta(end_hour - start_hour, unit="hour")
-    # The halfway point is the firts half of the trials.
+    # The halfway point is the first half of the trials.
     n_halfway = window / self._step_size / 2.0
     # We'd like to return the probability of event happening in a single time-
     # step. This follow a geometric distribution, where E[X] = 1/p, where
