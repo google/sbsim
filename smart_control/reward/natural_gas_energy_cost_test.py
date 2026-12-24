@@ -40,6 +40,27 @@ class NaturalGasEnergyCostTest(parameterized.TestCase):
     cost_estimate = cost.cost(start_time, end_time, energy_rate)
     self.assertAlmostEqual(expected_cost, cost_estimate, 2)
 
+  def test_cost_across_year_boundary(self):
+    cost = natural_gas_energy_cost.NaturalGasEnergyCost(
+        gas_price_by_month=[8.0] + [4.0] * 11
+    )
+    # At 1000 cubic feet/hour, bill 15 minutes in December and 45 in January.
+    energy_rate = constants.KWH_PER_KFT3_GAS * 1000.0
+    start_time = pd.Timestamp('2023-12-31 23:45', tz='America/Los_Angeles')
+    end_time = start_time + pd.Timedelta(hours=1)
+    self.assertAlmostEqual(7.0, cost.cost(start_time, end_time, energy_rate))
+
+  def test_cost_across_leap_month(self):
+    cost = natural_gas_energy_cost.NaturalGasEnergyCost(
+        gas_price_by_month=[1.0, 2.0, 3.0] + [4.0] * 9
+    )
+    energy_rate = constants.KWH_PER_KFT3_GAS * 1000.0
+    start_time = pd.Timestamp('2024-01-31 23:00')
+    end_time = pd.Timestamp('2024-03-01 01:00')
+    self.assertAlmostEqual(
+        1.0 + 29 * 24 * 2.0 + 3.0, cost.cost(start_time, end_time, energy_rate)
+    )
+
   def test_carbon_emisison(self):
     # Source:
     # https://www.eia.gov/environment/emissions/co2_vol_mass.php

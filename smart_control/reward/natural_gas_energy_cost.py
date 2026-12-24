@@ -69,8 +69,8 @@ class NaturalGasEnergyCost(BaseEnergyCost):
     Returns:
       cost of energy consumed in window in USD.
 
-    Raises ValueError if the energy is negative since natural gas can only be
-    applied for heating.
+    Negative power is treated as zero. Windows spanning multiple months
+    use each month's price for the time spent in that month.
     """
 
     if energy_rate < 0.0:
@@ -79,18 +79,21 @@ class NaturalGasEnergyCost(BaseEnergyCost):
       )
       energy_rate = 0.0
 
-    # Get the total time in seconds.
-    dt = (end_time - start_time).total_seconds()
+    # Bill each part of the interval at its local monthly price.
+    if start_time.tzinfo is not None and end_time.tzinfo is not None:
+      end_time = end_time.astimezone(start_time.tzinfo)
 
-    # Get the energy price in $ / J.
-    energy_price = self._month_gas_price[start_time.month - 1]
+    total_cost = 0.0
+    while (start_time.year, start_time.month) < (end_time.year, end_time.month):
+      next_month = start_time + pd.offsets.MonthBegin(normalize=True)
+      seconds = (next_month - start_time).total_seconds()
+      price = self._month_gas_price[start_time.month - 1]
+      total_cost += price * (energy_rate * seconds)
+      start_time = next_month
 
-    # Get the energy in J.
-    energy_consumed = energy_rate * dt
-
-    # Compute the cost of the energy:
-    # $ = energy_price [$ / J] * energy_consumed [J]
-    return energy_price * energy_consumed
+    seconds = (end_time - start_time).total_seconds()
+    price = self._month_gas_price[start_time.month - 1]
+    return total_cost + price * (energy_rate * seconds)
 
   def carbon(
       self, start_time: pd.Timestamp, end_time: pd.Timestamp, energy_rate: float
