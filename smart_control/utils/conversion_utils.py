@@ -110,17 +110,13 @@ def get_radian_time(
     The radian value for the timestamp.
   """
 
-  day_local = pd.Timestamp(
-      year=timestamp.year,
-      month=timestamp.month,
-      day=timestamp.day,
-      tz=timestamp.tz,
-  )
   if time_interval == TimeIntervalEnum.DAY_OF_WEEK:
-    week_day = day_local.weekday()
+    week_day = timestamp.weekday()
     interval_frac = float(week_day) / _DAYS_IN_WEEK
   elif time_interval == TimeIntervalEnum.HOUR_OF_DAY:
-    dt = (timestamp - day_local).total_seconds()
+    # Encode wall time even on days with 23 or 25 elapsed hours.
+    local_time = timestamp.tz_localize(None)
+    dt = (local_time - local_time.normalize()).total_seconds()
     interval_frac = dt / _SECONDS_IN_DAY
   else:
     raise ValueError(f'No cycle conversion for {time_interval}.')
