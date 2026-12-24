@@ -116,6 +116,20 @@ class ConversionUtilsTest(parameterized.TestCase):
         expected_radian,
     )
 
+  @parameterized.parameters(
+      ('2024-03-10 12:00:00', np.pi),
+      ('2024-11-03 12:00:00', np.pi),
+      ('2024-11-03 23:30:00', 23.5 / 24 * 2 * np.pi),
+  )
+  def test_get_radian_hod_on_dst_transition(self, local_time, expected_radian):
+    timestamp = pd.Timestamp(local_time, tz='America/Los_Angeles')
+    self.assertAlmostEqual(
+        conversion_utils.get_radian_time(
+            timestamp, conversion_utils.TimeIntervalEnum.HOUR_OF_DAY
+        ),
+        expected_radian,
+    )
+
   def test_get_reward_info_energy_use(self):
     dt = 300
     start_time = pd.Timestamp('2021-05-03 12:13:00-5')
