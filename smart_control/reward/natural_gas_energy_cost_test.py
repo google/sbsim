@@ -50,6 +50,24 @@ class NaturalGasEnergyCostTest(parameterized.TestCase):
     end_time = start_time + pd.Timedelta(hours=1)
     self.assertAlmostEqual(7.0, cost.cost(start_time, end_time, energy_rate))
 
+  @parameterized.parameters(
+      [
+          ('2020-10-31 23:45', 'America/Havana'),  # Midnight repeats.
+          ('2014-07-31 23:45', 'Africa/Cairo'),  # Midnight is skipped.
+      ]
+  )
+  def test_cost_across_midnight_clock_change(self, start, timezone):
+    start_time = pd.Timestamp(start, tz=timezone)
+    end_time = start_time + pd.Timedelta(hours=1)
+    prices = [4.0] * 12
+    prices[end_time.month - 1] = 8.0
+    cost = natural_gas_energy_cost.NaturalGasEnergyCost(
+        gas_price_by_month=prices
+    )
+    energy_rate = constants.KWH_PER_KFT3_GAS * 1000.0
+    # The first 15 minutes use the old rate regardless of the clock change.
+    self.assertAlmostEqual(7.0, cost.cost(start_time, end_time, energy_rate))
+
   def test_cost_across_leap_month(self):
     cost = natural_gas_energy_cost.NaturalGasEnergyCost(
         gas_price_by_month=[1.0, 2.0, 3.0] + [4.0] * 9

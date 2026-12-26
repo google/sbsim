@@ -85,7 +85,14 @@ class NaturalGasEnergyCost(BaseEnergyCost):
 
     total_cost = 0.0
     while (start_time.year, start_time.month) < (end_time.year, end_time.month):
-      next_month = start_time + pd.offsets.MonthBegin(normalize=True)
+      # Local midnight may repeat or be skipped. Bill the new month from
+      # its first valid instant.
+      next_month = start_time.tz_localize(None) + pd.offsets.MonthBegin(
+          normalize=True
+      )
+      next_month = next_month.tz_localize(
+          start_time.tz, ambiguous=True, nonexistent='shift_forward'
+      )
       seconds = (next_month - start_time).total_seconds()
       price = self._month_gas_price[start_time.month - 1]
       total_cost += price * (energy_rate * seconds)
