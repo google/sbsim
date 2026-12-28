@@ -516,9 +516,10 @@ def get_interface_conductance_tensors(
       g = 1 / (d_i / k_i + d_j / k_j)   [W/(m^2 K)]
 
   with d the distance from a CV centre to the shared face. For a uniform
-  material on a uniform grid this reduces to k / d_i, so homogeneous regions
-  are unchanged; it differs where the material or the cell size does, which is
-  what makes an air-to-wall interface, or a non-uniform mesh, come out right.
+  material on a uniform grid this reduces to k / (2 d_i) (i.e. k / u), so
+  homogeneous regions are unchanged; it differs where the material or the cell
+  size does, which is what makes an air-to-wall interface, or a non-uniform
+  mesh, come out right.
 
   The heat balance multiplies these by the owner CV's own face area ($Vz$ or
   $Uz$), but two CVs only touch over the narrower of their widths,
@@ -618,7 +619,7 @@ def get_exterior_surface_conductance_tensors(
   def surface(t_h, r_self) -> tf.Tensor:
     """Returns the film in series with the CV's outer half cell."""
     h = t_h.numpy()
-    active = h > 0.0
+    active = (h > 0.0) & (r_self > 0.0)
     r_film = np.zeros_like(h)
     np.divide(1.0, h, out=r_film, where=active)
     conductance = np.zeros_like(h)
@@ -701,10 +702,11 @@ class TFSimulator(simulator.SimulatorFlexibleGeometries):
     )
 
     # The surface conductances only change when the weather-driven film
-    # coefficient does, so they are cached on it.
-    self._exterior_conductance_cache: dict[
-        float, tuple[tf.Tensor, tf.Tensor, tf.Tensor, tf.Tensor]
-    ] = {}
+    # coefficient does, so keep only the most recent (h, tensors) pair to
+    # avoid rebuilding across relaxation sweeps without unbounded growth.
+    self._exterior_conductance_cache: (
+        tuple[float, tuple[tf.Tensor, tf.Tensor, tf.Tensor, tf.Tensor]] | None
+    ) = None
 
     oriented_conductivities = get_oriented_conductivity_tensors(
         self.building.conductivity, self._boundary_cv_mapping
@@ -754,18 +756,21 @@ class TFSimulator(simulator.SimulatorFlexibleGeometries):
     Returns:
       Surface conductances for the left, right, top and bottom faces.
     """
-    cached = self._exterior_conductance_cache.get(convection_coefficient)
-    if cached is None:
-      cached = get_exterior_surface_conductance_tensors(
-          convection_coefficient,
-          self.building.temp.shape,
-          self._boundary_cv_mapping,
-          self.building.conductivity,
-          self._t_u,
-          self._t_v,
-      )
-      self._exterior_conductance_cache[convection_coefficient] = cached
-    return cached
+    if (
+        self._exterior_conductance_cache is not None
+        and self._exterior_conductance_cache[0] == convection_coefficient
+    ):
+      return self._exterior_conductance_cache[1]
+    tensors = get_exterior_surface_conductance_tensors(
+        convection_coefficient,
+        self.building.temp.shape,
+        self._boundary_cv_mapping,
+        self.building.conductivity,
+        self._t_u,
+        self._t_v,
+    )
+    self._exterior_conductance_cache = (convection_coefficient, tensors)
+    return tensors
 
   def _get_tensor_exterior_mask(
       self, building: building_py.Building

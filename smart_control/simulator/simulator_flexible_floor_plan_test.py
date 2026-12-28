@@ -1785,9 +1785,9 @@ class FlexibleFloorplanSimulatorTest(parameterized.TestCase):
     )
 
   def test_interior_mass_convergence_with_lwx(self):
-    """Test that simulation with interior mass converges with LWX
-    (longwave interior radiative heat transfer).
+    """Tests that simulation with interior mass converges with LWX.
 
+    Checks convergence with longwave interior radiative heat transfer enabled.
     Point relaxation needs many sweeps here: with the series half-cell
     conductances an air CV is coupled to the walls around it only through half
     a cell of insulation, so the room air is not anchored to anything and the
