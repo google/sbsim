@@ -153,15 +153,7 @@ class ScipySolverSimulator(
     rows_count, cols_count = building.temp.shape
     cv_count = rows_count * cols_count
     flat_index = np.arange(cv_count).reshape(rows_count, cols_count)
-    exterior = np.fromiter(
-        (
-            len(building.neighbors[row][column]) <= 1
-            for row in range(rows_count)
-            for column in range(cols_count)
-        ),
-        dtype=bool,
-        count=cv_count,
-    ).reshape(rows_count, cols_count)
+    exterior = building.len_neighbors <= 1
 
     q_lwx_array = None
     if getattr(building, 'include_radiative_heat_transfer', False):

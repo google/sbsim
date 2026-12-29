@@ -34,17 +34,18 @@ class Simulator:
   The building domain is discretized into square air CVs of size
   $\delta_x$ and height (floor height) $z$. Each CV exchanges heat
   by conduction with its air neighbors, and boundary CVs (corner/edge)
-  additionally exchange heat by convection with the ambient air. Interior CVs
-  may additionally be coupled to an interior thermal-mass node, receive a
-  diffuser heat source $Q_x$, and exchange longwave radiation with other
-  interior surfaces ($q_{\text{lwx}}$).
+  additionally exchange heat by convection with the ambient air. Any
+  non-exterior CV may additionally be coupled to an interior thermal-mass
+  node, receive a diffuser heat source $Q_x$, and exchange longwave radiation
+  with other interior surfaces ($q_{\text{lwx}}$, including on 1-CV-thick
+  exterior walls adjacent to interior air).
 
   The per-CV transient energy balance has the general form:
 
   ```text
   (conduction to neighbors)
   + (convection, boundary CVs only)
-  + (diffuser source Q_x, interior CVs only)
+  + (diffuser source Q_x, if present)
   + (interior-mass coupling, if enabled)
   + (interior longwave radiation q_lwx, if enabled)
   = (energy storage)
@@ -163,6 +164,7 @@ class Simulator:
     self._start_timestamp = start_timestamp
     self._relative_convergence_threshold = relative_convergence_threshold
     self._relative_convergence_streak = relative_convergence_streak
+    self._q_lwx_sweep: np.ndarray | None = None
     self.reset()
 
   def reset(self):
@@ -301,10 +303,16 @@ class Simulator:
       neighbor_coordinates: 2-Tuple of coordinates of the neighboring CV.
 
     Returns:
-      The face conductance $A_f \Gamma_f$ in W/K.
+      The face conductance $A_f \Gamma_f$ in W/K, or `0.0` if either CV has
+      non-positive conductivity.
     """
     x, y = cv_coordinates
     nx, ny = neighbor_coordinates
+    k_self = self.building.conductivity[x][y]
+    k_neighbor = self.building.conductivity[nx][ny]
+    if k_self <= 0.0 or k_neighbor <= 0.0:
+      return 0.0
+
     z = self.building.floor_height_cm / 100.0
     u, v = self._get_cv_dimensions(cv_coordinates)
     neighbor_u, neighbor_v = self._get_cv_dimensions(neighbor_coordinates)
@@ -317,8 +325,7 @@ class Simulator:
     area = (min(v, neighbor_v) if horizontal else min(u, neighbor_u)) * z
 
     return area / (
-        length / (2.0 * self.building.conductivity[x][y])
-        + neighbor_length / (2.0 * self.building.conductivity[nx][ny])
+        length / (2.0 * k_self) + neighbor_length / (2.0 * k_neighbor)
     )
 
   def _get_ambient_conductance(
@@ -343,12 +350,16 @@ class Simulator:
       convection_coefficient: Current wind convection coefficient (W/m2/K).
 
     Returns:
-      The summed ambient conductance in W/K.
+      The summed ambient conductance in W/K, or `0.0` if
+      `convection_coefficient <= 0.0` or the CV conductivity is non-positive.
     """
     x, y = cv_coordinates
+    conductivity = self.building.conductivity[x][y]
+    if convection_coefficient <= 0.0 or conductivity <= 0.0:
+      return 0.0
+
     z = self.building.floor_height_cm / 100.0
     u, v = self._get_cv_dimensions(cv_coordinates)
-    conductivity = self.building.conductivity[x][y]
     neighbors = {tuple(n) for n in self.building.neighbors[x][y]}
 
     ambient_conductance = 0.0
@@ -364,6 +375,69 @@ class Simulator:
         )
     return ambient_conductance
 
+  def _get_cv_source_and_mass_terms(
+      self,
+      cv_coordinates: CVCoordinates,
+      temperature_estimates: np.ndarray,
+      u: float,
+      v: float,
+      z: float,
+  ) -> tuple[float, float]:
+    """Returns non-conduction numerator [W] and denominator [W/K] CV terms.
+
+    Collects external heat input (`input_q`), interior thermal-mass coupling,
+    and interior longwave radiation (`q_lwx`) so boundary and interior CVs
+    share the exact same non-conduction energy balance as `TFSimulator` and
+    `ScipySolverSimulator`.
+
+    Args:
+      cv_coordinates: 2-Tuple representing coordinates in building of CV.
+      temperature_estimates: Current temperature estimate for each CV.
+      u: CV extent along the column axis in m.
+      v: CV extent along the row axis in m.
+      z: CV height (floor height) in m.
+
+    Returns:
+      2-Tuple `(extra_numerator, extra_denominator)` in W and W/K.
+    """
+    x, y = cv_coordinates
+    extra_numerator = self.building.input_q[x][y]
+    extra_denominator = 0.0
+
+    # Interior mass heat transfer (adiabatic node connected only to air CV).
+    if (
+        getattr(self.building, 'include_interior_mass', False)
+        and self.building.interior_mass_mask[x, y]
+    ):
+      interior_mass_conductivity = self.building.interior_mass_conductivity[x][
+          y
+      ]
+      interior_mass_conductance = interior_mass_conductivity * u * v / z
+      extra_denominator += interior_mass_conductance
+      extra_numerator += (
+          self.building.interior_mass_temp[x, y] * interior_mass_conductance
+      )
+
+    # Check for `include_radiative_heat_transfer` because
+    # `FloorPlanBasedBuilding` implements it while base `Building` does not.
+    if getattr(self.building, 'include_radiative_heat_transfer', False):
+      # Within a sweep the exchange is evaluated once (see
+      # update_temperature_estimates); called on its own, recompute it.
+      q_lwx_array = self._q_lwx_sweep
+      if q_lwx_array is None:
+        q_lwx_array = (
+            self.building.apply_longwave_interior_radiative_heat_transfer(
+                temperature_estimates
+            )
+        )
+      # q_lwx_idx is -1 if the CV does not have LWX.
+      q_lwx_idx = self.building.lwx_index[x, y]
+      if q_lwx_idx >= 0:
+        delta_x = self.building.cv_size_cm / 100.0
+        extra_numerator += q_lwx_array[q_lwx_idx] * delta_x * z
+
+    return extra_numerator, extra_denominator
+
   def _get_boundary_cv_temp_estimate(
       self,
       cv_coordinates: CVCoordinates,
@@ -377,13 +451,18 @@ class Simulator:
 
     $$T_P = \frac{\sum_{f \in I_P} A_f \Gamma_f T_{N_f} +
         \sum_{f \in B_P} A_f \Gamma_{\infty,f} T_\infty +
-        t_0 T_P^{(-)}}
+        Q_x + \frac{k_{\text{mass}} u v}{z} T_{\text{mass},P} +
+        q_{\text{lwx}}\, \delta_x z + t_0 T_P^{(-)}}
         {\sum_{f \in I_P} A_f \Gamma_f +
-        \sum_{f \in B_P} A_f \Gamma_{\infty,f} + t_0},
+        \sum_{f \in B_P} A_f \Gamma_{\infty,f} +
+        \frac{k_{\text{mass}} u v}{z} + t_0},
       \qquad t_0 = \frac{\rho c\, u v z}{\Delta t}$$
 
     Corner and edge CVs differ only in their extents $u, v$ and in how many
     faces open onto the ambient, both of which are derived from the neighbors.
+    Including `input_q`, interior mass coupling, and `q_lwx` matches
+    `TFSimulator` and `ScipySolverSimulator` (in particular for 1-CV-thick
+    exterior walls that are both boundary CVs and adjacent to interior air).
 
     Args:
       cv_coordinates: 2-Tuple representing coordinates in building of CV.
@@ -415,10 +494,19 @@ class Simulator:
     )
     convection_transfer = ambient_conductance * ambient_temperature
 
-    denominator = neighbor_conductance + ambient_conductance + t0
+    extra_numerator, extra_denominator = self._get_cv_source_and_mass_terms(
+        cv_coordinates, temperature_estimates, u, v, z
+    )
+
+    denominator = (
+        neighbor_conductance + ambient_conductance + extra_denominator + t0
+    )
 
     return (
-        neighbor_transfer + convection_transfer + retained_heat
+        neighbor_transfer
+        + convection_transfer
+        + retained_heat
+        + extra_numerator
     ) / denominator
 
   def _get_corner_cv_temp_estimate(
@@ -704,7 +792,6 @@ class Simulator:
 
     heat_capacity = self.building.heat_capacity[x][y]
     last_temp = self.building.temp[x][y]
-    input_q = self.building.input_q[x][y]
     neighbors = self.building.neighbors[x][y]
     # Ensure interior CV.
     if len(neighbors) != 4:
@@ -725,50 +812,12 @@ class Simulator:
       denominator += conductance
 
     retained_heat = t0 * last_temp
+    extra_numerator, extra_denominator = self._get_cv_source_and_mass_terms(
+        cv_coordinates, temperature_estimates, delta_x, delta_x, z
+    )
+    denominator += extra_denominator
 
-    thermal_source = input_q
-
-    # Interior mass heat transfer (adiabatic node connected only to air CV)
-    if (
-        hasattr(self.building, 'include_interior_mass')
-        and self.building.include_interior_mass
-        and self.building.interior_mass_mask[x, y]
-    ):
-      interior_mass_conductivity = self.building.interior_mass_conductivity[x][
-          y
-      ]
-      interior_mass_conductance = interior_mass_conductivity * delta_x**2 / z
-      denominator += interior_mass_conductance
-
-      # Heat transfer between air CV and its interior mass node
-      interior_mass_temp = self.building.interior_mass_temp[x, y]
-      # Heat flux from interior mass to air CV
-      neighbor_transfer += interior_mass_temp * interior_mass_conductance
-
-    # checking for implementation of `include_radiative_heat_transfer` because
-    # the `FloorPlanBasedBuilding` implements it, but the `Building` doesn't
-    if (
-        hasattr(self.building, 'include_radiative_heat_transfer')
-        and self.building.include_radiative_heat_transfer
-    ):
-      # Radiative heat transfer. Within a sweep the exchange is evaluated once
-      # (see update_temperature_estimates); called on its own, recompute it.
-      q_lwx_array = getattr(self, '_q_lwx_sweep', None)
-      if q_lwx_array is None:
-        q_lwx_array = (
-            self.building.apply_longwave_interior_radiative_heat_transfer(
-                temperature_estimates
-            )
-        )
-      # q_lwx_idx is -1 if the CV does not have LWX
-      q_lwx_idx = self.building.lwx_index[x, y]
-      q_lwx = (q_lwx_array[q_lwx_idx] * delta_x * z) if q_lwx_idx != -1 else 0.0
-    else:
-      q_lwx = 0.0
-
-    return (
-        neighbor_transfer + thermal_source + retained_heat + q_lwx
-    ) / denominator
+    return (neighbor_transfer + retained_heat + extra_numerator) / denominator
 
   def _get_cv_temp_estimate(
       self,
