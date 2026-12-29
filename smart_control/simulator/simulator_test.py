@@ -617,11 +617,15 @@ class SimulatorTest(parameterized.TestCase):
         start_timestamp,
     )
 
-    temperature_estimates, _ = simulator.update_temperature_estimates(
-        temperature_estimates,
-        ambient_temperature=210.0,
-        convection_coefficient=12.0,
-    )
+    # Two sweeps, because a single sweep does not reach a CV buried inside the
+    # exterior wall: its faces conduct through half a cell of insulation on
+    # either side, so the ambient only reaches it through its neighbors.
+    for _ in range(2):
+      temperature_estimates, _ = simulator.update_temperature_estimates(
+          temperature_estimates,
+          ambient_temperature=210.0,
+          convection_coefficient=12.0,
+      )
 
     for x in range(temperature_estimates.shape[0]):
       for y in range(temperature_estimates.shape[1]):
@@ -666,9 +670,9 @@ class SimulatorTest(parameterized.TestCase):
     )
     time_step_sec = 3000.0
     hvac = self._create_small_hvac()
-    convergence_threshold = 0.01
+    convergence_threshold = 0.00001
     iteration_limit = 100
-    iteration_warning = 5
+    iteration_warning = 2
     start_timestamp = pd.Timestamp('2012-12-21')
 
     building = self._create_small_building(initial_temp=292.0)
@@ -699,7 +703,7 @@ class SimulatorTest(parameterized.TestCase):
         [
             x
             for x in logs.output
-            if x.endswith('Step 4, not converged in 5 steps, max_delta = 0.029')
+            if x.endswith('Step 1, not converged in 2 steps, max_delta = 0.067')
         ],
         1,
     )
@@ -710,9 +714,9 @@ class SimulatorTest(parameterized.TestCase):
     )
     time_step_sec = 3000.0
     hvac = self._create_small_hvac()
-    convergence_threshold = 0.01
-    iteration_limit = 5
-    iteration_warning = 3
+    convergence_threshold = 0.05
+    iteration_limit = 2
+    iteration_warning = 1
     start_timestamp = pd.Timestamp('2012-12-21')
 
     building = self._create_small_building(initial_temp=292.0)
@@ -742,7 +746,7 @@ class SimulatorTest(parameterized.TestCase):
         [
             x
             for x in logs.output
-            if x.endswith('Max iteration count reached, max_delta = 0.029')
+            if x.endswith('Max iteration count reached, max_delta = 0.067')
         ],
         1,
     )
@@ -1099,6 +1103,46 @@ class SimulatorTest(parameterized.TestCase):
         pump_electrical_energy_rate,
         boiler_reward_info.pump_electrical_energy_rate,
     )
+
+  def test_zero_or_negative_convection_and_conductivity_conductances(self):
+    """Returns zero conductance for non-positive convection or conductivity."""
+    building = self._create_small_building(initial_temp=292.0)
+    weather_controller = mock.create_autospec(
+        weather_controller_py.WeatherController
+    )
+    sim = simulator_py.Simulator(
+        building,
+        self._create_small_hvac(),
+        weather_controller,
+        time_step_sec=300.0,
+        convergence_threshold=0.1,
+        iteration_limit=100,
+        iteration_warning=10,
+        start_timestamp=pd.Timestamp('2012-12-21'),
+    )
+
+    # Corner (0, 0) and edge (0, 2) CVs with adiabatic or negative h.
+    self.assertEqual(sim._get_ambient_conductance((0, 0), 0.0), 0.0)
+    self.assertEqual(sim._get_ambient_conductance((0, 2), -1.0), 0.0)
+
+    # Adiabatic timestep leaves uniform building unchanged even when T_amb != T.
+    converged = sim.finite_differences_timestep(
+        ambient_temperature=315.0, convection_coefficient=0.0
+    )
+    self.assertTrue(converged)
+    self.assertAlmostEqual(building.temp[0, 0], 292.0, delta=1e-6)
+    self.assertAlmostEqual(building.temp[0, 2], 292.0, delta=1e-6)
+
+    # Non-positive conductivity disables both ambient and interior faces.
+    building._conductivity[0, 2] = 0.0
+    self.assertEqual(sim._get_ambient_conductance((0, 2), 12.0), 0.0)
+    self.assertEqual(sim._get_face_conductance((0, 2), (1, 2)), 0.0)
+    self.assertEqual(sim._get_face_conductance((1, 2), (0, 2)), 0.0)
+
+    building._conductivity[0, 2] = -0.5
+    self.assertEqual(sim._get_ambient_conductance((0, 2), 12.0), 0.0)
+    self.assertEqual(sim._get_face_conductance((0, 2), (1, 2)), 0.0)
+    self.assertEqual(sim._get_face_conductance((1, 2), (0, 2)), 0.0)
 
 
 if __name__ == '__main__':
