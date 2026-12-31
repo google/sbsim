@@ -116,6 +116,9 @@ class StandardScoreObservationNormalizer(
     obs_out.CopyFrom(obs_in)
 
     for single_observation_response in obs_out.single_observation_responses:
+      # Writing the continuous member clears any other active oneof member.
+      if not single_observation_response.HasField('continuous_value'):
+        continue
       field_name = (
           single_observation_response.single_observation_request.measurement_name  # pylint: disable=line-too-long
       )
