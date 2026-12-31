@@ -422,7 +422,7 @@ def get_water_pump_power(
 
   if brake_horse_power is None and design_motor_horse_power is None:
     raise ValueError('Must provide either brake_ or design_motor_horse_power.')
-  if brake_horse_power:
+  if brake_horse_power is not None:
     total_motor_hp = brake_horse_power
   else:
     total_motor_hp = design_motor_horse_power * motor_factor

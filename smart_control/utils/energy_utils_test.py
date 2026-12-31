@@ -217,6 +217,17 @@ class EnergyUtilsTest(parameterized.TestCase):
     )
     self.assertAlmostEqual(expected, p1, places=4)
 
+  @parameterized.parameters((None,), (5.0,))
+  def test_zero_brake_power_overrides_design(self, design_hp):
+    self.assertEqual(
+        energy_utils.get_water_pump_power(
+            pump_duty_cycle=1.0,
+            brake_horse_power=0.0,
+            design_motor_horse_power=design_hp,
+        ),
+        0.0,
+    )
+
   def test_get_water_pump_power_invalid(self):
     with self.assertRaises(ValueError):
       _ = energy_utils.get_water_pump_power(
