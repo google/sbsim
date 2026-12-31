@@ -205,6 +205,19 @@ class SetpointScheduleTest(parameterized.TestCase):
         (290, 297),
     )
 
+  def test_plot_crosses_spring_weekend_in_local_time(self):
+    schedule = setpoint_schedule.SetpointSchedule(
+        9, 18, (292, 295), (290, 297), time_zone=pytz.timezone('US/Pacific')
+    )
+    start = pd.Timestamp('2024-03-09 01:00:00Z')  # Friday, 5 PM PST.
+    end = pd.Timestamp('2024-03-11 17:00:00Z')  # Monday, 10 AM PDT.
+    frame = schedule.get_plot_data(start, end)
+    evening = pd.Timestamp('2024-03-09 02:00:00Z')
+    morning = pd.Timestamp('2024-03-11 16:00:00Z')
+    self.assertEqual(frame.comfort_mode.tolist(), [True, False, True])
+    self.assertEqual(frame.start_time.tolist(), [start, evening, morning])
+    self.assertEqual(frame.end_time.tolist(), [evening, morning, end])
+
   def test_get_plot_data(self):
     start_time = pd.Timestamp(year=2021, month=1, day=4, hour=7)
     end_time = pd.Timestamp(year=2021, month=1, day=11, hour=20)
