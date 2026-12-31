@@ -72,28 +72,20 @@ class StepFunctionOccupancy(BaseOccupancy):
     work_seconds = 0.0
     nonwork_seconds = 0.0
 
-    # Get the timestamp for midnight of the first day.
-    day = pd.Timestamp(
-        year=start_time.year, month=start_time.month, day=start_time.day
-    )
-    current_time = start_time - day
-
-    # Accumulate working and non-working hours for all days.
-    while day <= end_time:
-      day_end = min(pd.Timedelta(1, unit='day'), end_time - day)
-
+    # The schedule is local to the start of the query. Calendar days can
+    # contain 23 or 25 elapsed hours during a clock change.
+    day = start_time.normalize()
+    while day < end_time:
+      next_day = day + pd.DateOffset(days=1)
+      start = max(start_time, day)
+      stop = min(end_time, next_day)
+      elapsed = (stop - start).total_seconds()
+      worked = 0.0
       if conversion_utils.is_work_day(day):
-        before_work, during_work, after_work = self._split_workday(
-            current_time, day_end
-        )
-        work_seconds += during_work
-        nonwork_seconds += before_work + after_work
-
-      else:  # Holidays and weekends
-        nonwork_seconds += (day_end - current_time).total_seconds()
-
-      day += pd.Timedelta(1.0, unit='day')
-      current_time = pd.Timedelta(0.0, unit='sec')
+        _, worked, _ = self._split_workday(start - day, stop - day)
+      work_seconds += worked
+      nonwork_seconds += elapsed - worked
+      day = next_day
 
     # Compute the weighted average.
     return (

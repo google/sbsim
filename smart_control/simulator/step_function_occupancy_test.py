@@ -9,6 +9,22 @@ from smart_control.simulator import step_function_occupancy
 
 class StepFunctionOccupancyModelTest(parameterized.TestCase):
 
+  @parameterized.parameters(
+      ('2024-03-08', '2024-03-11', 71),
+      ('2024-11-01', '2024-11-04', 73),
+      ('2024-01-05', '2024-01-08', 72),
+  )
+  def test_local_work_hours_over_weekend(self, friday, monday, hours):
+    occupancy = step_function_occupancy.StepFunctionOccupancy(
+        pd.Timedelta(hours=8), pd.Timedelta(hours=16), 10., 0.
+    )
+    start = pd.Timestamp(friday + ' 12:00', tz='America/New_York')
+    end = pd.Timestamp(monday + ' 12:00', tz='America/New_York')
+    self.assertAlmostEqual(
+        occupancy.average_zone_occupancy('zone', start, end.tz_convert('UTC')),
+        80.0 / hours,
+    )
+
   @parameterized.named_parameters(
       (
           "full day",
