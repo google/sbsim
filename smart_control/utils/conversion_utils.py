@@ -26,11 +26,13 @@ def pandas_to_proto_timestamp(
 ) -> timestamp_pb2.Timestamp:
   """Converts a Pandas Timestamp to a protobuf.Timestamp."""
   ts = timestamp_pb2.Timestamp()
-  ts.seconds = int(pandas_timestamp.timestamp())
-
-  # Use micro/nanosecond from Pandas Timestamp API to preserve the precision of
-  # the original timestamp.
-  ts.nanos = pandas_timestamp.microsecond * 1000 + pandas_timestamp.nanosecond
+  # Split at a whole UTC second before converting to avoid rounding into
+  # the next second and truncating pre-epoch fractions towards zero.
+  utc = pandas_timestamp
+  if utc.tzinfo is not None:
+    utc = utc.tz_convert('UTC')
+  ts.seconds = int(utc.floor('s').timestamp())
+  ts.nanos = utc.microsecond * 1000 + utc.nanosecond
   return ts
 
 
