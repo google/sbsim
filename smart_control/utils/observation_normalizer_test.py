@@ -21,6 +21,22 @@ _NORMALIZED_VALUES = [-0.32, 0.20000005, -0.125, 0.0, 0.0, -0.5]
 
 class ObservationNormalizerTest(absltest.TestCase):
 
+  def test_preserves_noncontinuous_and_absent_values(self):
+    response = smart_control_building_pb2.ObservationResponse()
+    for fields in (
+        {'integer_value': 7},
+        {'binary_value': False},
+        {'categorical_value': 'cooling'},
+        {'string_value': 'standby'},
+        {},
+    ):
+      response.single_observation_responses.add(**fields)
+    normalizer = observation_normalizer.StandardScoreObservationNormalizer(
+        self._get_normalization_constants()
+    )
+    for transform in (normalizer.normalize, normalizer.denormalize):
+      self.assertEqual(transform(response), response)
+
   def test_denormalize(self):
     normalized_response = self._get_test_observation_response(
         _DEVICES, _MEASUREMENTS, _NORMALIZED_VALUES
