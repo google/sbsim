@@ -46,18 +46,18 @@ class ElectricityEnergyCostTest(parameterized.TestCase):
           3.2,
       ),
       (
-          'offpeak_holiday',
+          'weekday_across_noon',
           pd.Timestamp('2022-05-31 11:00-7'),
           pd.Timestamp('2022-05-31 13:00-7'),
           20000.0,
-          7.2,
+          7.6,  # 20 kWh at 18 cents plus 20 kWh at 20 cents.
       ),
       (
-          'offpeak_holiday_negative',
+          'weekday_across_noon_negative',
           pd.Timestamp('2022-05-31 11:00-7'),
           pd.Timestamp('2022-05-31 13:00-7'),
           -20000.0,
-          7.2,
+          7.6,  # 20 kWh at 18 cents plus 20 kWh at 20 cents.
       ),
   ])
   def test_cost(self, start_time, end_time, energy_rate, expected_cost):
@@ -107,6 +107,37 @@ class ElectricityEnergyCostTest(parameterized.TestCase):
         ),
         places=4,
     )
+
+  def test_partial_hours_across_friday_midnight(self):
+    model = electricity_energy_cost.ElectricityEnergyCost(
+        weekday_energy_prices=[20.] * 24,
+        weekend_energy_prices=[10.] * 24,
+        carbon_emission_rates=[100.] + [200.] * 23,
+    )
+    start = pd.Timestamp('2021-06-04 23:45:00')
+    end = pd.Timestamp('2021-06-05 00:30:00')
+    self.assertAlmostEqual(model.cost(start, end, -1000.), 0.10)
+    self.assertAlmostEqual(model.carbon(start, end, -1000.), 0.10)
+
+  @parameterized.parameters(
+      ('2021-03-14 01:30-08:00', 0.02),
+      ('2021-11-07 01:30-07:00', 0.01),
+  )
+  def test_clock_changes(self, timestamp, expected):
+    model = electricity_energy_cost.ElectricityEnergyCost(
+        weekend_energy_prices=list(range(24))
+    )
+    start = pd.Timestamp(timestamp).tz_convert('America/Los_Angeles')
+    end = start + pd.Timedelta(hours=1)
+    self.assertAlmostEqual(model.cost(start, end, 1000.), expected)
+
+  def test_empty_and_reversed_intervals(self):
+    model = electricity_energy_cost.ElectricityEnergyCost()
+    start = pd.Timestamp('2021-06-04 23:45:00')
+    for calculate in (model.cost, model.carbon):
+      self.assertEqual(calculate(start, start, 1000.), 0.0)
+      with self.assertRaises(ValueError):
+        calculate(start, start - pd.Timedelta(minutes=1), 1000.)
 
   def test_invalid_weekday_energy_prices(self):
     with self.assertRaises(ValueError):
