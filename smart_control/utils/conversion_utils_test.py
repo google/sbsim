@@ -20,6 +20,17 @@ class ConversionUtilsTest(parameterized.TestCase):
         np.abs((start_timestamp - pandas_ts).total_seconds()), 1e-9
     )
 
+  @parameterized.parameters(
+      '1969-12-31 23:59:59.750000001+00:00',
+      '2024-01-01 00:00:01.999999999-06:00',
+      '1970-01-01 00:00:00.000000001+00:00',
+  )
+  def test_exact_timestamp_round_trip(self, text):
+    original = pd.Timestamp(text)
+    proto = conversion_utils.pandas_to_proto_timestamp(original)
+    self.assertEqual(proto.ToNanoseconds(), original.value)
+    self.assertEqual(conversion_utils.proto_to_pandas_timestamp(proto), original)
+
   def test_is_workday_workday(self):
     self.assertTrue(conversion_utils.is_work_day(pd.Timestamp('2021-05-06')))
 
