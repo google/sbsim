@@ -154,39 +154,22 @@ class SetpointSchedule:
         heating_setpoints.append(self.comfort_temp_window[0])
         cooling_setpoints.append(self.comfort_temp_window[1])
 
-        te = pd.Timestamp(
-            year=current_timestamp.year,
-            month=current_timestamp.month,
-            day=current_timestamp.day,
-            hour=self.evening_start_hour,
-        )
-
+        next_hour = self.evening_start_hour
       else:  # eco mode
         heating_setpoints.append(self.eco_temp_window[0])
         cooling_setpoints.append(self.eco_temp_window[1])
+        next_hour = self.morning_start_hour
 
-        if local_timestamp.hour >= self.morning_start_hour:
-          te = pd.Timestamp(
-              year=current_timestamp.year,
-              month=current_timestamp.month,
-              day=current_timestamp.day,
-              hour=self.morning_start_hour,
-          ) + pd.Timedelta(days=1)
-        else:
-          te = pd.Timestamp(
-              year=current_timestamp.year,
-              month=current_timestamp.month,
-              day=current_timestamp.day,
-              hour=self.morning_start_hour,
-          )
-
-      if te.tz is not None:
-        local_timestamp = te.tz_convert(self._time_zone)
-      else:
-        local_timestamp = te
-      if local_timestamp.dayofyear in self.holidays or self.is_weekend(te):
-        while te.dayofyear in self.holidays or self.is_weekend(te):
-          te = te + pd.Timedelta(days=1)
+      # Select the date in local wall time before attaching a timezone.
+      # Adding 24 elapsed hours can move the setpoint across a DST boundary.
+      te = local_timestamp.tz_localize(None).normalize()
+      te += pd.Timedelta(hours=next_hour)
+      if te <= local_timestamp.tz_localize(None):
+        te += pd.Timedelta(days=1)
+      while te.dayofyear in self.holidays or te.dayofweek >= 5:
+        te += pd.Timedelta(days=1)
+      if current_timestamp.tz is not None:
+        te = te.tz_localize(local_timestamp.tz).tz_convert(current_timestamp.tz)
 
       if (te - end_timestamp).total_seconds() > 0:
         te = end_timestamp
