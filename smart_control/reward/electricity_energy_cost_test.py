@@ -131,6 +131,31 @@ class ElectricityEnergyCostTest(parameterized.TestCase):
     end = start + pd.Timedelta(hours=1)
     self.assertAlmostEqual(model.cost(start, end, 1000.), expected)
 
+  @parameterized.parameters(
+      ('2024-09-29 02:30+12:45', 3.25),  # 15 min at 2, 15 at 3, 30 at 4.
+      ('2024-04-07 03:30+13:45', 2.75),  # 15 min at 3, 15 at 2, 30 at 3.
+  )
+  def test_clock_change_within_tariff_hour(self, timestamp, expected):
+    model = electricity_energy_cost.ElectricityEnergyCost(
+        weekend_energy_prices=list(range(24)),
+        carbon_emission_rates=list(range(24)),
+    )
+    start = pd.Timestamp(timestamp).tz_convert('Pacific/Chatham')
+    end = (start + pd.Timedelta(hours=1)).tz_convert('UTC')
+    self.assertAlmostEqual(model.cost(start, end, 100_000.), expected)
+    self.assertAlmostEqual(model.carbon(start, end, 1_000_000.), expected)
+
+  def test_submicrosecond_intervals_across_noon(self):
+    start = pd.Timestamp('2021-06-04 11:59:59.999999500')
+    end = pd.Timestamp('2021-06-04 12:00:00.000000500')
+    model = electricity_energy_cost.ElectricityEnergyCost(
+        carbon_emission_rates=[36.] * 12 + [108.] * 12
+    )
+    # At 1 MW the two half-microseconds contribute 5 and 15 micrograms.
+    self.assertAlmostEqual(
+        model.carbon(start, end, 1_000_000.), 2e-8, places=14
+    )
+
   def test_empty_and_reversed_intervals(self):
     model = electricity_energy_cost.ElectricityEnergyCost()
     start = pd.Timestamp('2021-06-04 23:45:00')

@@ -154,6 +154,8 @@ class ElectricityEnergyCost(BaseEnergyCost):
     """Yield local tariff hours and elapsed seconds, including partial hours."""
     if end < start:
       raise ValueError("End time must not precede start time.")
+    if start.tz is not None:
+      end = end.tz_convert(start.tz)
     while start < end:
       # Add elapsed time so a repeated hour is counted twice at fall-back.
       boundary = start + pd.Timedelta(
@@ -164,7 +166,17 @@ class ElectricityEnergyCost(BaseEnergyCost):
           nanoseconds=-start.nanosecond,
       )
       stop = min(boundary, end)
-      yield start, (stop - start).total_seconds()
+      if start.utcoffset() != stop.utcoffset():
+        # Some clocks change within a tariff hour (e.g. at 02:45 in
+        # Pacific/Chatham). Find the first instant with the new offset.
+        low = start
+        while (stop - low).value > 1:
+          mid = low + pd.Timedelta((stop - low).value // 2, unit="ns")
+          if mid.utcoffset() == start.utcoffset():
+            low = mid
+          else:
+            stop = mid
+      yield start, (stop - start).value / 1e9
       start = stop
 
   def cost(
